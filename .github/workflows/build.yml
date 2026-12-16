@@ -24,8 +24,13 @@ jobs:
           # LLVM commit 7cbf1a2591520c2491aa35339f227775f4d3adf6 (HARBIU.md 指定)
           wget -q https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz -O /tmp/clang.tar.gz
           mkdir -p /tmp/clang
-          tar -xzf /tmp/clang.tar.gz -C /tmp/clang --strip-components=1
-          /tmp/clang/bin/clang --version
+          tar -xzf /tmp/clang.tar.gz -C /tmp/clang
+          # 自动定位 clang 所在的 bin 目录（不同 release 顶层结构不同）
+          CLANG_BIN="$(dirname "$(find /tmp/clang -type f -path '*/bin/clang' | head -n1)")"
+          echo "CLANG_BIN=$CLANG_BIN"
+          echo "CLANG_BIN=$CLANG_BIN" >> "$GITHUB_ENV"
+          "$CLANG_BIN/clang" --version
+          "$CLANG_BIN/ld.lld" --version
 
       - name: Clone Harbiu kernel source
         run: git clone --depth 1 https://github.com/harbiu317/harbiu-kernel-elish.git kernel
@@ -50,10 +55,11 @@ jobs:
       - name: Build kernel Image
         working-directory: kernel
         run: |
-          export PATH="/tmp/clang/bin:$PATH"
+          export PATH="$CLANG_BIN:$PATH"
           out="$PWD/out-harbiu"
           mkdir -p "$out"
-          sed 's/^CONFIG_LOCALVERSION="-harbiu-1126"$/CONFIG_LOCALVERSION="-harbiu.1.1.0-rc.1-ksu"/' \
+          # 版本串与作者验证过的 RC.1 构建保持一致（保证符号 CRC 匹配）
+          sed 's/^CONFIG_LOCALVERSION="-harbiu-1126"$/CONFIG_LOCALVERSION="-harbiu.1.1.0-rc.1-20261130"/' \
             arch/arm64/configs/harbiu_1126_defconfig > "$out/.config"
           export LOCALVERSION=
           export KBUILD_BUILD_USER=harbiu KBUILD_BUILD_HOST=elish
@@ -65,7 +71,7 @@ jobs:
                  LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy
                  OBJDUMP=llvm-objdump STRIP=llvm-strip )
           make "${args[@]}" olddefconfig
-          make "${args[@]}" -j"$(nproc)" Image
+          make "${args[@]}" -j"$(nproc)" Image modules
           ls -lh "$out/arch/arm64/boot/Image"
 
       - name: Upload Image artifact
