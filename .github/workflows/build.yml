@@ -2,7 +2,7 @@ name: Build elish Harbiu Kernel + KernelSU-Next
 
 # 云端编译：Harbiu 4.19.325 (elish) 内核 + KernelSU-Next (legacy / 非GKI)
 # 产物：Image 内核文件，下载后由本地脚本打包成可刷入的 boot.img
-# v6: 改用 syscall table patch hook（4.19 非GKI 专用, 替代会在 5.10 以下崩溃的 kprobe hook）
+# v8: syscall table hook + fix KSU-Next patch_memory copy_to_kernel_nofault macro clash (4.19 backport)
 
 on:
   workflow_dispatch:
@@ -91,6 +91,22 @@ jobs:
           # Use legacy branch setup.sh; checkout legacy branch KSU core.
           curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
 
+      - name: Fix KSU-Next patch_memory macro clash (kernel 4.19 backport)
+        working-directory: kernel
+        run: |
+          python3 - <<'PYEOF'
+          import re
+          p = 'drivers/kernelsu/hook/patch_memory.c'
+          s = open(p, encoding='utf-8').read()
+          pat = r'#if LINUX_VERSION_CODE < KERNEL_VERSION\(5, 8, 0\)\n#define copy_to_kernel_nofault\(dst, src, size\)[\s\S]*?#endif\n'
+          new, n = re.subn(pat, '', s, count=1)
+          assert n == 1, 'compat macro block not found'
+          assert 'define copy_to_kernel_nofault' not in new, 'macro still present'
+          assert 'copy_to_kernel_nofault(map, src, len)' in new
+          open(p, 'w', encoding='utf-8').write(new)
+          print('PATCH_MEMORY_FIXED: removed bogus copy_to_kernel_nofault macro; kernel 4.19 maccess.c provides the real function')
+          PYEOF
+
       - name: Enable KSU + syscall-table hook in defconfig
         working-directory: kernel
         run: |
@@ -126,7 +142,7 @@ jobs:
           echo "=== KSU hook config check ==="
           grep -E '^CONFIG_KSU|^CONFIG_KPROBES' "$out/.config" | sort || true
           if grep -q '^CONFIG_KSU_SYSCALL_TABLE_HOOK=y' "$out/.config"; then
-            echo "HOOK_MODE_OK: sysYcall table patch (4.19-safe)"
+            echo "HOOK_MODE_OK: syscall table patch (4.19-safe)"
           else
             echo "HOOK_MODE_BAD: syscall table hook NOT selected - aborting"
             echo "CONFIG_KSU_MANUAL_HOOK / KSU_KPROBES_HOOK state:"
