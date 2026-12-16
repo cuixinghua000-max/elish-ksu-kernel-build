@@ -1,8 +1,8 @@
 name: Build elish Harbiu Kernel + KernelSU-Next
 
-# 云端编译：Harbiu 4.19.325 (elish) 内核 + KernelSU-Next (legacy / 非GKI)
-# 产物：Image 内核文件，下载后由本地脚本打包成可刷入的 boot.img
-
+# 浜戠缂栬瘧锛欻arbiu 4.19.325 (elish) 鍐呮牳 + KernelSU-Next (legacy / 闈濭KI)
+# 浜х墿锛欼mage 鍐呮牳鏂囦欢锛屼笅杞藉悗鐢辨湰鍦拌剼鏈墦鍖呮垚鍙埛鍏ョ殑 boot.img
+# v4: 绂佺敤鍐呮牳棰勭疆鐨?SUSFS/KSU 姝?hook锛堜笌 kprobe 椹卞姩绗﹀彿鍐茬獊锛?
 on:
   workflow_dispatch:
 
@@ -21,16 +21,13 @@ jobs:
 
       - name: Download ZyC Clang 16.0.6
         run: |
-          # LLVM commit 7cbf1a2591520c2491aa35339f227775f4d3adf6 (HARBIU.md 指定)
+          # LLVM commit 7cbf1a2591520c2491aa35339f227775f4d3adf6 (HARBIU.md 鎸囧畾)
           wget -q https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz -O /tmp/clang.tar.gz
           mkdir -p /tmp/clang
           tar -xzf /tmp/clang.tar.gz -C /tmp/clang
-          # 调试：显示顶层结构
-          echo "=== /tmp/clang top ==="
-          ls -la /tmp/clang | head -30
           echo "=== clang candidates ==="
           find /tmp/clang -name clang 2>/dev/null | head -20
-          # 自动定位 clang（clang/ld.lld 多为符号链接，不能用 -type f）
+          # clang/ld.lld 澶氫负绗﹀彿閾炬帴锛屼笉鑳界敤 -type f
           CLANG_PATH="$(find /tmp/clang -name clang 2>/dev/null | grep -E '/bin/clang$' | head -n1)"
           [ -z "$CLANG_PATH" ] && CLANG_PATH="$(find /tmp/clang -name clang 2>/dev/null | head -n1)"
           CLANG_BIN="$(dirname "$CLANG_PATH")"
@@ -41,6 +38,44 @@ jobs:
 
       - name: Clone Harbiu kernel source
         run: git clone --depth 1 https://github.com/harbiu317/harbiu-kernel-elish.git kernel
+
+      - name: Disable pre-baked SUSFS/KSU dead hooks
+        working-directory: kernel
+        run: |
+          python3 - <<'PYEOF'
+          import os, re
+          PAT = re.compile(r'^(\s*)#\s*if(def|ndef)?\s+(CONFIG_KSU\w*)\s*$')
+          tf = te = 0
+          for dp, _d, fs in os.walk('.'):
+              if '/.git' in dp or dp.startswith('./out'):
+                  continue
+              for fn in fs:
+                  if not fn.endswith(('.c','.h')):
+                      continue
+                  p = os.path.join(dp, fn)
+                  try:
+                      s = open(p, encoding='utf-8', errors='ignore').read()
+                  except OSError:
+                      continue
+                  if 'CONFIG_KSU' not in s:
+                      continue
+                  out = []
+                  n = 0
+                  for line in s.splitlines(keepends=True):
+                      raw = line.rstrip('\r\n')
+                      m = PAT.match(raw)
+                      if m:
+                          nl = line[len(raw):]
+                          out.append(f'{m.group(1)}#if 0{nl}')
+                          n += 1
+                      else:
+                          out.append(line)
+                  if n:
+                      open(p,'w',encoding='utf-8',errors='ignore').write(''.join(out))
+                      te += n
+                      print('[hook-fix]', os.path.relpath(p,'.'), n)
+          print('[hook-fix] neutralized macros:', te)
+          PYEOF
 
       - name: Integrate KernelSU-Next (legacy branch, non-GKI)
         working-directory: kernel
@@ -65,7 +100,6 @@ jobs:
           export PATH="$CLANG_BIN:$PATH"
           out="$PWD/out-harbiu"
           mkdir -p "$out"
-          # 版本串与作者验证过的 RC.1 构建保持一致（保证符号 CRC 匹配）
           sed 's/^CONFIG_LOCALVERSION="-harbiu-1126"$/CONFIG_LOCALVERSION="-harbiu.1.1.0-rc.1-20261130"/' \
             arch/arm64/configs/harbiu_1126_defconfig > "$out/.config"
           export LOCALVERSION=
