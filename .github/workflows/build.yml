@@ -6,6 +6,10 @@ name: Build elish Harbiu Kernel + KernelSU-Next
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build.yml'
 
 jobs:
   build:
@@ -122,7 +126,7 @@ jobs:
           echo "=== KSU hook config check ==="
           grep -E '^CONFIG_KSU|^CONFIG_KPROBES' "$out/.config" | sort || true
           if grep -q '^CONFIG_KSU_SYSCALL_TABLE_HOOK=y' "$out/.config"; then
-            echo "HOOK_MODE_OK: syscall table patch (4.19-safe)"
+            echo "HOOK_MODE_OK: sysYcall table patch (4.19-safe)"
           else
             echo "HOOK_MODE_BAD: syscall table hook NOT selected - aborting"
             echo "CONFIG_KSU_MANUAL_HOOK / KSU_KPROBES_HOOK state:"
