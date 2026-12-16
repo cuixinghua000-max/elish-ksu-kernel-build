@@ -2,7 +2,7 @@ name: Build elish Harbiu Kernel + KernelSU-Next
 
 # 浜戠缂栬瘧锛欻arbiu 4.19.325 (elish) 鍐呮牳 + KernelSU-Next (legacy / 闈濭KI)
 # 浜х墿锛欼mage 鍐呮牳鏂囦欢锛屼笅杞藉悗鐢辨湰鍦拌剼鏈墦鍖呮垚鍙埛鍏ョ殑 boot.img
-# v4: 绂佺敤鍐呮牳棰勭疆鐨?SUSFS/KSU 姝?hook锛堜笌 kprobe 椹卞姩绗﹀彿鍐茬獊锛?
+# v5: 绂佺敤鍐呮牳棰勭疆鐨?SUSFS/KSU 姝?hook锛涗慨姝?#ifndef 澶勭悊锛坘allsyms.c susfs_starts_with 缂栬瘧閿欒锛?
 on:
   workflow_dispatch:
 
@@ -44,8 +44,9 @@ jobs:
         run: |
           python3 - <<'PYEOF'
           import os, re
+          # v5: #ifdef -> #if 0 (skip dead hook);  #ifndef -> #if 1 (keep normal body, skip its SUSFS #else)
           PAT = re.compile(r'^(\s*)#\s*if(def|ndef)?\s+(CONFIG_KSU\w*)\s*$')
-          tf = te = 0
+          te = 0; tn = 0
           for dp, _d, fs in os.walk('.'):
               if '/.git' in dp or dp.startswith('./out'):
                   continue
@@ -66,15 +67,17 @@ jobs:
                       m = PAT.match(raw)
                       if m:
                           nl = line[len(raw):]
-                          out.append(f'{m.group(1)}#if 0{nl}')
+                          repl = '#if 1' if m.group(2) == 'ndef' else '#if 0'
+                          if m.group(2) == 'ndef': tn += 1
+                          else: te += 1
+                          out.append(f'{m.group(1)}{repl}{nl}')
                           n += 1
                       else:
                           out.append(line)
                   if n:
                       open(p,'w',encoding='utf-8',errors='ignore').write(''.join(out))
-                      te += n
                       print('[hook-fix]', os.path.relpath(p,'.'), n)
-          print('[hook-fix] neutralized macros:', te)
+          print('[hook-fix] #ifdef disabled:', te, ' #ifndef kept-normal:', tn)
           PYEOF
 
       - name: Integrate KernelSU-Next (legacy branch, non-GKI)
