@@ -1,0 +1,77 @@
+name: Build elish Harbiu Kernel + KernelSU-Next
+
+# 云端编译：Harbiu 4.19.325 (elish) 内核 + KernelSU-Next (legacy / 非GKI)
+# 产物：Image 内核文件，下载后由本地脚本打包成可刷入的 boot.img
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison flex libelf-dev libssl-dev \
+            libncurses-dev ccache wget make python3 python-is-python3 \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Download ZyC Clang 16.0.6
+        run: |
+          # LLVM commit 7cbf1a2591520c2491aa35339f227775f4d3adf6 (HARBIU.md 指定)
+          wget -q https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz -O /tmp/clang.tar.gz
+          mkdir -p /tmp/clang
+          tar -xzf /tmp/clang.tar.gz -C /tmp/clang --strip-components=1
+          /tmp/clang/bin/clang --version
+
+      - name: Clone Harbiu kernel source
+        run: git clone --depth 1 https://github.com/harbiu317/harbiu-kernel-elish.git kernel
+
+      - name: Integrate KernelSU-Next (legacy branch, non-GKI)
+        working-directory: kernel
+        run: |
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s legacy
+
+      - name: Enable KSU + kprobe in defconfig
+        working-directory: kernel
+        run: |
+          cat >> arch/arm64/configs/harbiu_1126_defconfig <<'EOF'
+
+          # KernelSU-Next (non-GKI, kprobe)
+          CONFIG_KSU=y
+          CONFIG_KPROBES=y
+          CONFIG_KPROBE_EVENTS=y
+          CONFIG_KSU_KPROBE_HOOKS=y
+          EOF
+
+      - name: Build kernel Image
+        working-directory: kernel
+        run: |
+          export PATH="/tmp/clang/bin:$PATH"
+          out="$PWD/out-harbiu"
+          mkdir -p "$out"
+          sed 's/^CONFIG_LOCALVERSION="-harbiu-1126"$/CONFIG_LOCALVERSION="-harbiu.1.1.0-rc.1-ksu"/' \
+            arch/arm64/configs/harbiu_1126_defconfig > "$out/.config"
+          export LOCALVERSION=
+          export KBUILD_BUILD_USER=harbiu KBUILD_BUILD_HOST=elish
+          args=( ARCH=arm64 SUBARCH=arm64 "O=$out" CC=clang HOSTCC=clang
+                 CLANG_TRIPLE=aarch64-linux-gnu-
+                 CROSS_COMPILE=aarch64-linux-gnu-
+                 CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+                 CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
+                 LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy
+                 OBJDUMP=llvm-objdump STRIP=llvm-strip )
+          make "${args[@]}" olddefconfig
+          make "${args[@]}" -j"$(nproc)" Image
+          ls -lh "$out/arch/arm64/boot/Image"
+
+      - name: Upload Image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Image-ksu-elish
+          path: kernel/out-harbiu/arch/arm64/boot/Image
+          if-no-files-found: error
+          retention-days: 30
