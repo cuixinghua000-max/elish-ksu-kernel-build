@@ -25,8 +25,15 @@ jobs:
           wget -q https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz -O /tmp/clang.tar.gz
           mkdir -p /tmp/clang
           tar -xzf /tmp/clang.tar.gz -C /tmp/clang
-          # 自动定位 clang 所在的 bin 目录（不同 release 顶层结构不同）
-          CLANG_BIN="$(dirname "$(find /tmp/clang -type f -path '*/bin/clang' | head -n1)")"
+          # 调试：显示顶层结构
+          echo "=== /tmp/clang top ==="
+          ls -la /tmp/clang | head -30
+          echo "=== clang candidates ==="
+          find /tmp/clang -name clang 2>/dev/null | head -20
+          # 自动定位 clang（clang/ld.lld 多为符号链接，不能用 -type f）
+          CLANG_PATH="$(find /tmp/clang -name clang 2>/dev/null | grep -E '/bin/clang$' | head -n1)"
+          [ -z "$CLANG_PATH" ] && CLANG_PATH="$(find /tmp/clang -name clang 2>/dev/null | head -n1)"
+          CLANG_BIN="$(dirname "$CLANG_PATH")"
           echo "CLANG_BIN=$CLANG_BIN"
           echo "CLANG_BIN=$CLANG_BIN" >> "$GITHUB_ENV"
           "$CLANG_BIN/clang" --version
